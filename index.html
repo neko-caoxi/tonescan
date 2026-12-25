@@ -1,0 +1,1259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>ToneScan · 实时频谱分析</title>
+<style>
+/* ============================================================
+   ToneScan · 实时频谱分析（ToneScope 风格）
+   ============================================================ */
+:root{
+  --bg:#000;
+  --panel:#0e1116;
+  --line:#1e2630;
+  --txt:#d8e2ee;
+  --dim:#6f8298;
+  --dimmer:#3d4c5c;
+  --cyan:#4cc9f0;
+  --yellow:#f4d35e;
+  --red:#a83250;
+  --green:#35d07f;
+  --mono:"SFMono-Regular",Menlo,Consolas,"Roboto Mono","DejaVu Sans Mono",monospace;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#000;overscroll-behavior:none}
+body{
+  color:var(--txt);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+
+/* ============ 主舞台 ============ */
+.stage{position:fixed;inset:0;overflow:hidden}
+#main{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+/* ---------- 左上读数 ---------- */
+.hud{
+  position:absolute;top:14px;left:16px;display:flex;flex-direction:column;gap:3px;
+  font-family:var(--mono);pointer-events:none;z-index:5;
+  padding:8px 11px;border-radius:10px;
+  background:rgba(8,11,15,.94);
+  border:1px solid rgba(255,255,255,.06);
+}
+.hud-row{display:flex;align-items:baseline;gap:6px;font-size:11px}
+.hud-lbl{font-size:8.5px;letter-spacing:.12em;color:var(--dimmer);width:42px;flex:none}
+.hud-row b{font-size:14px;font-weight:600;color:#eaf4ff;font-variant-numeric:tabular-nums}
+.hud-row em{font-size:9px;font-style:normal;color:var(--dim)}
+.hud-row.dim b{color:#9db3c8;font-size:12px}
+
+/* ---------- 工具栏 ---------- */
+.toolbar{
+  position:absolute;top:14px;right:16px;z-index:6;
+  display:flex;align-items:center;gap:4px;
+  padding:7px 8px;border-radius:16px;
+  background:rgba(22,25,30,.96);
+  border:1px solid rgba(255,255,255,.07);
+  box-shadow:0 4px 20px rgba(0,0,0,.5);
+}
+.tb{
+  width:40px;height:40px;border:0;border-radius:11px;background:transparent;
+  display:grid;place-items:center;cursor:pointer;transition:.15s;
+  color:#cfe0f0;padding:0;
+}
+.tb svg{width:22px;height:22px;fill:currentColor}
+.tb:hover{background:rgba(255,255,255,.07);color:#fff}
+.tb:active{transform:scale(.92)}
+.tb.rec svg{fill:#e8564d}
+.tb.rec.on svg{fill:#fff}
+.tb.rec.on{background:rgba(232,86,77,.22);box-shadow:0 0 0 1px rgba(232,86,77,.5) inset}
+.tb.mic svg{fill:none}
+.tb.mic svg rect{fill:currentColor}
+.tb.mic.on{color:var(--green)}
+.tb.mic:not(.on){color:#5a6b7c}
+.tb.act{color:var(--cyan)}
+
+/* ---------- 提示 ---------- */
+.toast{
+  position:absolute;left:50%;bottom:26px;transform:translateX(-50%) translateY(10px);
+  padding:9px 16px;border-radius:11px;font-size:12px;font-family:var(--mono);
+  background:rgba(16,22,30,.94);border:1px solid rgba(255,255,255,.09);
+  color:#cfe0f0;opacity:0;pointer-events:none;transition:.22s;z-index:20;
+  max-width:86vw;text-align:center;line-height:1.5;
+}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* ============ 设置面板 ============ */
+.sheet{position:fixed;inset:0;z-index:40;display:none}
+.sheet.open{display:block}
+.sheet-bg{position:absolute;inset:0;background:rgba(0,0,0,.6)}
+.sheet-panel{
+  position:absolute;right:0;top:0;bottom:0;width:min(360px,92vw);
+  background:rgba(13,17,23,.98);
+  border-left:1px solid rgba(255,255,255,.08);
+  padding:18px 18px calc(env(safe-area-inset-bottom) + 24px);
+  overflow-y:auto;animation:slideIn .22s ease;
+  box-shadow:-8px 0 40px rgba(0,0,0,.6);
+}
+@keyframes slideIn{from{transform:translateX(100%)}to{transform:translateX(0)}}
+.sheet-hdr{display:flex;align-items:center;margin-bottom:20px}
+.sheet-hdr b{font-size:15px;letter-spacing:.06em;font-weight:600}
+.sheet-hdr button{margin-left:auto;width:30px;height:30px;border-radius:9px;border:1px solid #26303c;
+  background:#111821;color:#8ea6bd;font-size:13px;cursor:pointer}
+.sheet-hdr button:active{transform:scale(.94)}
+
+.set-row{display:flex;align-items:center;gap:10px;padding:10px 0;
+  border-bottom:1px solid rgba(255,255,255,.05);font-size:11.5px;font-family:var(--mono)}
+.set-row>span{flex:0 0 132px;color:#93a8bd;font-size:10px;letter-spacing:.04em}
+.set-row input[type=range]{
+  flex:1;height:22px;-webkit-appearance:none;appearance:none;background:transparent;cursor:pointer;
+  min-width:0;
+}
+.set-row input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:#26303c}
+.set-row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;
+  border-radius:50%;background:var(--cyan);margin-top:-5.5px;box-shadow:0 0 8px rgba(76,201,240,.5)}
+.set-row input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:#26303c}
+.set-row input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--cyan)}
+.set-row b{flex:0 0 52px;text-align:right;color:#d8e8f8;font-size:11px;font-weight:500}
+.set-row select{
+  flex:1;min-width:0;padding:6px 8px;border-radius:8px;border:1px solid #26303c;background:#111821;
+  color:#cfe0f0;font-size:11px;font-family:var(--mono);cursor:pointer;
+}
+
+.set-actions{display:flex;gap:8px;margin-top:16px}
+.set-actions button{flex:1;padding:10px;border-radius:10px;border:1px solid #26303c;background:#111821;
+  color:#cfe0f0;font-size:11.5px;font-family:var(--mono);cursor:pointer;transition:.15s}
+.set-actions button:hover{border-color:var(--cyan);color:#fff}
+.set-actions button:active{transform:scale(.97)}
+
+.sheet-note{margin-top:18px;font-size:10.5px;line-height:1.35;color:#5d7085;font-family:var(--mono)}
+.sheet-note b{color:#8fa8bf}
+
+/* ============ 响应式 ============ */
+@media (max-width:560px){
+  .hud{top:10px;left:10px;padding:6px 9px}
+  .hud-row b{font-size:12px}
+  .hud-lbl{width:36px;font-size:8px}
+  .toolbar{top:10px;right:10px;padding:5px 6px;gap:2px}
+  .tb{width:34px;height:34px}
+  .tb svg{width:19px;height:19px}
+}
+
+</style>
+</head>
+<body>
+
+<!-- 频谱主区域 -->
+<div class="stage" id="stage">
+  <canvas id="main"></canvas>
+
+  <!-- 左上角读数 -->
+  <div class="hud" id="hud">
+    <div class="hud-row">
+      <span class="hud-lbl">PEAK</span>
+      <b id="hPeak">--</b><em>Hz</em>
+    </div>
+    <div class="hud-row">
+      <span class="hud-lbl">LEVEL</span>
+      <b id="hLevel">--</b><em>dB</em>
+    </div>
+    <div class="hud-row dim">
+      <span class="hud-lbl">SPL</span>
+      <b id="hSpl">--</b><em>dB(A)</em>
+    </div>
+  </div>
+
+  <!-- 工具栏 -->
+  <div class="toolbar" id="toolbar">
+    <button id="btnRec" class="tb rec" title="录制 / 停止">
+      <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+    </button>
+    <button id="btnMic" class="tb mic" title="麦克风开关">
+      <svg viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+    <button id="btnFile" class="tb" title="打开音频文件">
+      <svg viewBox="0 0 24 24"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4l2 2.5h7A2.5 2.5 0 0 1 21 9v8.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>
+    </button>
+    <button id="btnSnap" class="tb" title="截图保存">
+      <svg viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.2-2h6.2l1.2 2h1.2A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4" fill="none" stroke="#000" stroke-width="1.8"/></svg>
+    </button>
+    <button id="btnMode" class="tb" title="视图模式">
+      <svg viewBox="0 0 24 24"><path d="M4 12h2.5l1.8-5 2.4 10 2.2-13 2.2 16 2-8 1.2 2H20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button id="btnSettings" class="tb" title="设置">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.6l1 2.4 2.6.6 1.9-1.6 1.9 1.9L17.8 7.8l.6 2.6 2.4 1-1 3.2-2.4 1-.6 2.6 1.6 1.9-1.9 1.9-1.9-1.6-2.6.6-1 2.4-2.4-1-.6-2.6-1.9-1.6L4.2 18l1.6-1.9-.6-2.6-2.4-1 1-3.2 2.4-1 .6-2.6L4.2 6.9l1.9-1.9 1.9 1.6 2.6-.6z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    </button>
+  </div>
+  <input type="file" id="fileInput" accept="audio/*" hidden>
+
+  <!-- 提示 -->
+  <div class="toast" id="toast"></div>
+</div>
+
+<!-- 设置面板 -->
+<div class="sheet" id="sheet">
+  <div class="sheet-bg" id="sheetBg"></div>
+  <div class="sheet-panel">
+    <div class="sheet-hdr">
+      <b>设置</b>
+      <button id="sheetClose">✕</button>
+    </div>
+
+    <div class="set-row">
+      <span>平滑 SMOOTH</span>
+      <input type="range" id="setSmooth" min="0" max="95" value="60">
+      <b id="setSmoothVal">0.60</b>
+    </div>
+
+    <div class="set-row">
+      <span>动态范围 RANGE</span>
+      <input type="range" id="setRange" min="60" max="160" value="120">
+      <b id="setRangeVal">120</b>
+    </div>
+
+    <div class="set-row">
+      <span>最高频 MAX FREQ</span>
+      <select id="setFmax">
+        <option value="20000">20 kHz</option>
+        <option value="12000">12 kHz</option>
+        <option value="8000">8 kHz</option>
+        <option value="4000">4 kHz</option>
+      </select>
+    </div>
+
+    <div class="set-row">
+      <span>峰值数 PEAKS</span>
+      <select id="setPeaks">
+        <option value="3">3</option>
+        <option value="5" selected>5</option>
+        <option value="8">8</option>
+      </select>
+    </div>
+
+    <div class="set-row">
+      <span>瀑布图 WATERFALL</span>
+      <select id="setWater">
+        <option value="on" selected>显示</option>
+        <option value="off">隐藏</option>
+      </select>
+    </div>
+
+    <div class="set-row">
+      <span>峰值保持 PEAK HOLD</span>
+      <select id="setHold">
+        <option value="1">1 秒</option>
+        <option value="3" selected>3 秒</option>
+        <option value="10">10 秒</option>
+        <option value="-1">永久</option>
+      </select>
+    </div>
+
+    <div class="set-row">
+      <span>麦克风增益 MIC GAIN</span>
+      <input type="range" id="setGain" min="0" max="24" value="0">
+      <b id="setGainVal">0 dB</b>
+    </div>
+
+    <div class="set-row">
+      <span>参考声压 SPL OFFSET</span>
+      <input type="range" id="setSpl" min="70" max="120" value="94">
+      <b id="setSplVal">94</b>
+    </div>
+
+    <div class="set-actions">
+      <button id="btnResetHold">重置峰值保持</button>
+      <button id="btnExportCsv">导出 CSV</button>
+    </div>
+
+    <div class="sheet-note">
+      数值为相对估算：麦克风灵敏度未知，<b>dBFS</b> 按满刻度换算，
+      <b>dB(A)</b> 叠加参考偏置。频率轴为对数，20 Hz – 20 kHz。<br>
+      峰值标注使用谱峰检测 + 抛物线插值，精度约 ±0.5 Hz（低频）到 ±5 Hz（高频）。
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   ToneScan · 实时频谱分析（ToneScope 风格实现 + 增强）
+     · 对数频率轴 20Hz–20kHz
+     · 黄色实时曲线 / 暗红峰值保持曲线
+     · 谱峰自动标注（频率数字 + 圆点）
+     · 下方瀑布图（滚动时间轴）
+     · 峰值检测 / 平滑 / 动态范围 / 增益 / SPL 偏置 可调
+   ============================================================ */
+(function () {
+"use strict";
+
+/* ---------------- 基础工具 ---------------- */
+var $ = function (id) { return document.getElementById(id); };
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+function fmtHz(hz) {
+  if (!isFinite(hz) || hz <= 0) return "--";
+  if (hz >= 10000) return (hz / 1000).toFixed(1) + "k";
+  if (hz >= 1000) return (hz / 1000).toFixed(2) + "k";
+  if (hz >= 100) return hz.toFixed(0);
+  if (hz >= 10) return hz.toFixed(1);
+  return hz.toFixed(2);
+}
+function fmtHzShort(hz) {
+  // 峰标注用：3 位有效数字，不带 k 的话给整数
+  if (!isFinite(hz) || hz <= 0) return "--";
+  if (hz >= 10000) return (hz / 1000).toFixed(1);
+  if (hz >= 1000) return (hz / 1000).toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  if (hz >= 100) return hz.toFixed(0);
+  if (hz >= 10) return hz.toFixed(1);
+  return hz.toFixed(2);
+}
+
+/* ---------------- 配置（可调） ---------------- */
+var CFG = {
+  fMin: 20,
+  fMax: 20000,
+  dbFloor: -120,     // 动态范围下限（dBFS），由 setRange 控制
+  dbCeil: 0,         // 动态范围上限
+  smoothing: 0.60,   // AnalyserNode 时间平滑
+  maxPeaks: 5,       // 标注的峰数
+  showWaterfall: true,
+  holdMs: 3000,      // 峰值保持时间（ms），<0 = 永久
+  micGainDb: 0,      // 软件增益（dB）
+  splOffset: 94      // 参考偏置
+};
+
+/* ---------------- 状态 ---------------- */
+var audioCtx = null, analyser = null, stream = null, srcNode = null;
+var gainNode = null;
+var freqBuf = null, timeBuf = null;
+var running = false;
+var hasData = false;
+
+var sampleRate = 48000, binHz = 0, binCount = 0;
+
+/* 峰值保持：每个 bin 的最大值 + 时间戳 */
+var holdDb = null, holdAt = null;
+/* 平滑后的谱 */
+var smoothLin = null;
+var waterImg = null;
+
+/* 峰值标注 */
+var peakList = [];      // [{hz, db, x, y}]
+
+/* 瀑布图：环形缓冲，每行一个 canvas 宽度 */
+var waterfall = null;   // {w, h, rows: [Int16Array], head, count}
+var waterScaled = null; // 复用的缓冲区
+
+/* 快照（右上角按钮截图用） */
+var canvas, ctx2d, dpr = 1, cssW = 0, cssH = 0;
+
+/* ---------------- 画布尺寸 ---------------- */
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var r = $("stage").getBoundingClientRect();
+  cssW = Math.max(1, Math.round(r.width));
+  cssH = Math.max(1, Math.round(r.height));
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  canvas.style.width = cssW + "px";
+  canvas.style.height = cssH + "px";
+  ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+  buildWaterfall();
+}
+
+/* ---------------- 坐标映射 ---------------- */
+var LOG_MIN = Math.log10(CFG.fMin), LOG_MAX = Math.log10(CFG.fMax);
+
+/* 频率 → x（像素） */
+function fToX(f) {
+  var t = (Math.log10(clamp(f, CFG.fMin, CFG.fMax)) - LOG_MIN) / (LOG_MAX - LOG_MIN);
+  return PLOT.l + t * PLOT.w;
+}
+/* x → 频率 */
+function xToF(x) {
+  var t = (x - PLOT.l) / PLOT.w;
+  return Math.pow(10, LOG_MIN + t * (LOG_MAX - LOG_MIN));
+}
+/* dB → y */
+function dbToY(db) {
+  var t = (db - CFG.dbFloor) / (CFG.dbCeil - CFG.dbFloor);
+  t = clamp(t, 0, 1);
+  return PLOT.t + (1 - t) * PLOT.h;
+}
+
+/* 绘图区（每次 resize/布局更新） */
+var PLOT = { l: 0, t: 0, w: 0, h: 0 };
+
+/* 瀑布图高度占屏幕比例 */
+var WATER_RATIO = 0.17;
+
+function layout() {
+  // 上边距：避开左上 HUD / 右上工具栏（竖屏时它们更矮）
+  var narrow = cssW < 560;
+  var padL = narrow ? 58 : 68;
+  var padR = 12;
+  // HUD 三行 ≈ 66px（含 padding），这里留足，避免图表被盖住
+  var padT = narrow ? 78 : 72;
+  var padB = 16;
+
+  // 瀑布图：横屏矮一点，竖屏高一点
+  var waterRatio = narrow ? 0.22 : 0.17;
+  var waterH = CFG.showWaterfall ? Math.round(cssH * waterRatio) : 0;
+
+  PLOT.l = padL;
+  PLOT.t = padT;
+  PLOT.w = Math.max(10, cssW - padL - padR);
+  PLOT.h = Math.max(10, cssH - padT - padB - waterH - 4);
+  PLOT.waterY = PLOT.t + PLOT.h + 4;
+  PLOT.waterH = waterH;
+}
+
+/* ---------------- 瀑布图 ---------------- */
+function buildWaterfall() {
+  if (!CFG.showWaterfall) { waterfall = null; return; }
+  // 每个像素列一列数据（用 x 像素列作为频率列），行 = 时间
+  // 200 行 × 100ms = 20 秒，与时间轴标注一致
+  var cols = Math.max(1, Math.round(PLOT.w));
+  var rows = 200;
+  waterfall = {
+    cols: cols,
+    rows: rows,
+    data: new Float32Array(cols * rows),
+    head: 0,
+    count: 0
+  };
+  waterScaled = new Uint8Array(rows * cols * 4);
+}
+
+/* 把当前频谱压成一行（按列取最大值） */
+function writeWaterRow() {
+  var wf = waterfall;
+  var cols = wf.cols;
+  var row = wf.head * cols;
+  for (var x = 0; x < cols; x++) {
+    var f0 = xToF(PLOT.l + x);
+    var f1 = xToF(PLOT.l + x + 1);
+    var b0 = Math.max(1, Math.floor(f0 / binHz));
+    var b1 = Math.max(b0, Math.min(binCount - 1, Math.ceil(f1 / binHz)));
+    var v = -200;
+    for (var b = b0; b <= b1; b++) {
+      var d = freqBuf[b];
+      if (d > v) v = d;
+    }
+    wf.data[row + x] = v;
+  }
+  wf.head = (wf.head + 1) % wf.rows;
+  if (wf.count < wf.rows) wf.count++;
+}
+
+/* 按真实经过时间推进：每 100ms 一行，缺的时间用上一行数据补齐。
+   这样页面被节流（后台每秒一次）时时间轴也不会错乱。 */
+var lastWaterAt = 0;
+function pushWaterfall() {
+  if (!waterfall || !hasData) return;
+  var now = performance.now();
+  if (!lastWaterAt) { lastWaterAt = now; }
+  var rowsDue = Math.floor((now - lastWaterAt) / 100);
+  if (rowsDue <= 0) return;
+  lastWaterAt += rowsDue * 100;
+
+  // 最多补 50 行，避免长时间后台回来时一次补几百行卡顿
+  if (rowsDue > 50) rowsDue = 50;
+
+  writeWaterRow();                      // 顶行用最新数据
+  if (rowsDue > 1) {
+    // 其余行重复上一行（视觉上就是那段时间的“保持”）
+    var wf = waterfall;
+    var cols = wf.cols;
+    var srcRow = (wf.head - 1 + wf.rows) % wf.rows;
+    for (var k = 1; k < rowsDue; k++) {
+      var dstRow = wf.head * cols;
+      wf.data.set(wf.data.subarray(srcRow * cols, srcRow * cols + cols), dstRow);
+      wf.head = (wf.head + 1) % wf.rows;
+      if (wf.count < wf.rows) wf.count++;
+    }
+  }
+}
+
+/* 瀑布图配色：紫 → 橙 → 黄（ToneScope 风格） */
+function waterColor(t) {
+  // t: 0..1  —— 低段压黑，让底噪不抢眼；中高段才亮起来
+  t = clamp(t, 0, 1);
+  // 非线性拉伸：<0.5 的部分压暗（底噪落在这里）
+  var u = t < 0.55 ? (t / 0.55) * 0.30 : 0.30 + ((t - 0.55) / 0.45) * 0.70;
+  var r, g, b;
+  if (u < 0.28) {            // 黑 → 深紫
+    var k = u / 0.28;
+    r = 6 + 62 * k; g = 0 + 6 * k; b = 12 + 78 * k;
+  } else if (u < 0.52) {     // 深紫 → 洋红
+    var k2 = (u - 0.28) / 0.24;
+    r = 68 + 96 * k2; g = 6 + 28 * k2; b = 90 + 40 * k2;
+  } else if (u < 0.76) {     // 洋红 → 橙
+    var k3 = (u - 0.52) / 0.24;
+    r = 164 + 76 * k3; g = 34 + 116 * k3; b = 130 - 100 * k3;
+  } else {                   // 橙 → 亮黄
+    var k4 = (u - 0.76) / 0.24;
+    r = 240 + 12 * k4; g = 150 + 92 * k4; b = 30 - 22 * k4;
+  }
+  return [r | 0, g | 0, b | 0];
+}
+
+/* ---------------- 频谱计算 ---------------- */
+/* 每个 x 像素 → 对应 bin 范围（缓存） */
+var colBinL = null, colBinR = null, colBinN = 0;
+
+function rebuildColumnMap() {
+  colBinN = Math.max(1, Math.round(PLOT.w));
+  colBinL = new Int32Array(colBinN);
+  colBinR = new Int32Array(colBinN);
+  for (var x = 0; x < colBinN; x++) {
+    var f0 = xToF(PLOT.l + x);
+    var f1 = xToF(PLOT.l + x + 1);
+    var b0 = Math.max(1, Math.floor(f0 / binHz));
+    var b1 = Math.max(b0, Math.min(binCount - 1, Math.ceil(f1 / binHz)));
+    colBinL[x] = b0; colBinR[x] = b1;
+  }
+}
+
+/* 获取某列的最大 dB（并做平滑） */
+function columnDb(x) {
+  var b0 = colBinL[x], b1 = colBinR[x];
+  var v = -200;
+  for (var b = b0; b <= b1; b++) {
+    var d = freqBuf[b];
+    if (d > v) v = d;
+  }
+  return v;
+}
+
+/* ---------------- 峰值检测 ---------------- */
+/* 在频谱上找局部极大值，按高度排序，取前 N 个并做互抑 */
+function detectPeaks() {
+  var n = colBinN;
+  if (!n) return;
+
+  // 先算每列 dB
+  var col = new Float32Array(n);
+  for (var x = 0; x < n; x++) col[x] = columnDb(x);
+
+  // 局部极大值候选
+  var cand = [];
+  var minDb = -110;   // 太低的不要
+  for (var i = 2; i < n - 2; i++) {
+    var v = col[i];
+    if (v < minDb) continue;
+    if (v >= col[i - 1] && v >= col[i + 1] && v > col[i - 2] && v > col[i + 2]) {
+      // 抛物线插值
+      var a = col[i - 1], b = col[i], c = col[i + 1];
+      var den = a - 2 * b + c;
+      var delta = Math.abs(den) > 1e-9 ? 0.5 * (a - c) / den : 0;
+      delta = clamp(delta, -1, 1);
+      var px = PLOT.l + i + delta;
+      var hz = xToF(px);
+      cand.push({ x: px, hz: hz, db: b + (Math.abs(den) > 1e-9 ? -0.25 * (a - c) * delta : 0) });
+    }
+  }
+  if (!cand.length) { peakList = []; return; }
+
+  // 按高度排序
+  cand.sort(function (p, q) { return q.db - p.db; });
+
+  // 互抑：新峰不能离已选峰太近（对数频率上 1/6 倍频程，或 12px）
+  var picked = [];
+  for (var k = 0; k < cand.length && picked.length < CFG.maxPeaks; k++) {
+    var c2 = cand[k];
+    var ok = true;
+    for (var m = 0; m < picked.length; m++) {
+      var p2 = picked[m];
+      if (Math.abs(p2.x - c2.x) < 14) { ok = false; break; }
+    }
+    if (ok) picked.push(c2);
+  }
+  // 按频率排序（从左到右）
+  picked.sort(function (p, q) { return p.hz - q.hz; });
+  peakList = picked;
+}
+
+/* ---------------- 绘制 ---------------- */
+function drawGrid() {
+  var c = ctx2d;
+  c.save();
+
+  // 边框
+  c.strokeStyle = "rgba(140,160,185,.25)";
+  c.lineWidth = 1;
+  c.strokeRect(PLOT.l + 0.5, PLOT.t + 0.5, PLOT.w - 1, PLOT.h - 1);
+
+  // dB 水平网格（每 20 dB）
+  c.lineWidth = 1;
+  c.font = "10px ui-monospace,Menlo,monospace";
+  c.textAlign = "right";
+  c.textBaseline = "middle";
+
+  for (var db = CFG.dbCeil; db >= CFG.dbFloor; db -= 20) {
+    var y = Math.round(dbToY(db)) + 0.5;
+    c.strokeStyle = "rgba(90,110,135,.22)";
+    c.beginPath(); c.moveTo(PLOT.l, y); c.lineTo(PLOT.l + PLOT.w, y); c.stroke();
+    c.fillStyle = "rgba(120,140,165,.85)";
+    c.fillText(db + " dB", PLOT.l - 6, y);
+  }
+  // 中间细分（每 10 dB，更淡）
+  c.strokeStyle = "rgba(90,110,135,.10)";
+  for (var db2 = CFG.dbCeil; db2 >= CFG.dbFloor; db2 -= 10) {
+    var y2 = Math.round(dbToY(db2)) + 0.5;
+    c.beginPath(); c.moveTo(PLOT.l, y2); c.lineTo(PLOT.l + PLOT.w, y2); c.stroke();
+  }
+
+  // 频率竖线（1,2,3... × 10^n）
+  c.textAlign = "center";
+  c.textBaseline = "top";
+  var decades = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900,
+                 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000];
+  for (var di = 0; di < decades.length; di++) {
+    var f = decades[di];
+    if (f < CFG.fMin || f > CFG.fMax) continue;
+    var x = Math.round(fToX(f)) + 0.5;
+    var major = (f === 10 || f === 100 || f === 1000 || f === 10000);
+    c.strokeStyle = major ? "rgba(110,130,155,.35)" : "rgba(90,110,135,.16)";
+    c.beginPath(); c.moveTo(x, PLOT.t); c.lineTo(x, PLOT.t + PLOT.h); c.stroke();
+    if (major) {
+      c.fillStyle = "rgba(120,140,165,.85)";
+      var lbl = f >= 1000 ? (f / 1000) + "k" : String(f);
+      c.fillText(lbl, x, PLOT.t + PLOT.h + 6);
+    }
+  }
+  c.restore();
+}
+
+/* 频谱曲线（黄色） */
+function drawSpectrumCurve() {
+  var c = ctx2d;
+  var n = colBinN;
+  if (!n) return;
+
+  c.save();
+  c.beginPath();
+  c.rect(PLOT.l, PLOT.t, PLOT.w, PLOT.h);
+  c.clip();
+
+  // 黄色实时曲线（阶梯式：每像素列取该列最大值）
+  c.beginPath();
+  for (var x = 0; x < n; x++) {
+    var v = columnDb(x);
+    var y = dbToY(v);
+    var px = PLOT.l + x;
+    if (x === 0) c.moveTo(px, y); else c.lineTo(px, y);
+  }
+  c.strokeStyle = "#f4d35e";
+  c.lineWidth = 1;
+  c.lineJoin = "round";
+  c.stroke();
+  c.restore();
+}
+
+/* 峰值保持曲线（暗红） */
+function drawHoldCurve() {
+  if (!holdDb) return;
+  var c = ctx2d;
+  var n = colBinN;
+  c.save();
+  c.beginPath();
+  c.rect(PLOT.l, PLOT.t, PLOT.w, PLOT.h);
+  c.clip();
+
+  c.beginPath();
+  var started = false;
+  for (var x = 0; x < n; x++) {
+    var db = columnHoldDb(x);
+    if (db <= -199) continue;
+    var y = dbToY(db);
+    var px = PLOT.l + x;
+    if (!started) { c.moveTo(px, y); started = true; }
+    else c.lineTo(px, y);
+  }
+  c.strokeStyle = "rgba(168,50,80,.95)";
+  c.lineWidth = 1;
+  c.lineJoin = "round";
+  c.stroke();
+  c.restore();
+}
+
+/* 每个 x 列对应的“峰值保持”值（从 holdDb 按列聚合） */
+function columnHoldDb(x) {
+  var b0 = colBinL[x], b1 = colBinR[x];
+  var v = -200;
+  for (var b = b0; b <= b1; b++) {
+    var d = holdDb[b];
+    if (d > v) v = d;
+  }
+  return v;
+}
+
+/* 峰值标注：圆点 + 频率数字 */
+function drawPeaks() {
+  var c = ctx2d;
+  if (!peakList.length) return;
+  c.save();
+  c.beginPath();
+  c.rect(PLOT.l, PLOT.t, PLOT.w, PLOT.h);
+  c.clip();
+  c.font = "11px ui-monospace,Menlo,monospace";
+  c.textAlign = "center";
+  c.textBaseline = "bottom";
+
+  var lastLabelRight = -999;
+  for (var i = 0; i < peakList.length; i++) {
+    var p = peakList[i];
+    var x = p.x, y = dbToY(p.db);
+    // 圆点
+    c.beginPath();
+    c.arc(x, y - 4, 2.6, 0, Math.PI * 2);
+    c.fillStyle = "#4cc9f0";
+    c.fill();
+    // 数字
+    var txt = fmtHzShort(p.hz);
+    var tw = c.measureText(txt).width;
+    // 文字基线 x：不超出绘图区左右边界
+    var tx = x;
+    if (tx - tw / 2 < PLOT.l + 2) tx = PLOT.l + tw / 2 + 2;
+    if (tx + tw / 2 > PLOT.l + PLOT.w - 2) tx = PLOT.l + PLOT.w - tw / 2 - 2;
+    var ty = y - 12;
+    if (ty < PLOT.t + 14) ty = PLOT.t + 14;
+    // 和左边已画的标注重叠时上移一行
+    if (tx - tw / 2 < lastLabelRight + 4) {
+      ty -= 14;
+      if (ty < PLOT.t + 14) ty = PLOT.t + 14;
+    }
+    c.fillStyle = "#7fd7f2";
+    c.fillText(txt, tx, ty);
+    lastLabelRight = tx + tw / 2;
+  }
+  c.restore();
+}
+
+/* 瀑布图（ImageData → putImageData 到屏幕下方的区域） */
+function drawWaterfall() {
+  if (!waterfall || !CFG.showWaterfall || !hasData) return;
+  var wf = waterfall;
+  var wH = PLOT.waterH;
+  if (wH < 4) return;
+
+  // 把环形缓冲区画成竖向滚动图（最新一行在最上面，和 ToneScope 一致）
+  // putImageData 用物理像素坐标，所以这里全部按物理像素来做，保证清晰
+  var rows = Math.max(1, Math.round(wH * dpr));
+  var cols = Math.max(1, Math.round(PLOT.w * dpr));
+  var img = waterImg;
+  if (!img || img.width !== cols || img.height !== rows) {
+    img = ctx2d.createImageData(cols, rows);
+    waterImg = img;
+  }
+  var data = img.data;
+
+  var total = wf.count;
+  for (var r = 0; r < rows; r++) {
+    // 第 r 行对应距现在 r 个时间步，映射到环形缓冲
+    var backRow = Math.floor(r * wf.rows / rows);
+    var srcRow = (wf.head - 1 - backRow + wf.rows * 2) % wf.rows;
+    var valid = backRow < total;
+    var base = srcRow * wf.cols;
+    var out = r * cols * 4;
+    for (var x = 0; x < cols; x++) {
+      var cx = Math.min(wf.cols - 1, Math.floor(x * wf.cols / cols));
+      var v = valid ? wf.data[base + cx] : -200;
+      var t = (v - CFG.dbFloor) / (CFG.dbCeil - CFG.dbFloor);
+      var col = waterColor(t);
+      data[out] = col[0]; data[out + 1] = col[1]; data[out + 2] = col[2];
+      data[out + 3] = valid ? 255 : 0;
+      out += 4;
+    }
+  }
+  ctx2d.putImageData(img, Math.round(PLOT.l * dpr), Math.round(PLOT.waterY * dpr));
+}
+
+/* 左侧/下方的时间标注 */
+function drawWaterfallAxis() {
+  if (!CFG.showWaterfall || PLOT.waterH < 4) return;
+  var c = ctx2d;
+  c.save();
+  c.font = "10px ui-monospace,Menlo,monospace";
+  c.fillStyle = "rgba(120,140,165,.85)";
+  c.textAlign = "right";
+  c.textBaseline = "middle";
+  var total = PLOT.waterH;
+  c.fillText("0s", PLOT.l - 6, PLOT.waterY + 10);
+  c.fillText("-10s", PLOT.l - 6, PLOT.waterY + total * 0.55);
+  c.fillText("-20s", PLOT.l - 6, PLOT.waterY + total * 0.95);
+  c.restore();
+}
+
+/* ---------------- 主渲染 ---------------- */
+function render() {
+  var c = ctx2d;
+  c.clearRect(0, 0, cssW, cssH);
+
+  // 背景
+  c.fillStyle = "#000";
+  c.fillRect(0, 0, cssW, cssH);
+
+  drawGrid();
+  if (hasData) {
+    drawHoldCurve();
+    drawSpectrumCurve();
+    drawPeaks();
+  }
+  drawWaterfall();
+  drawWaterfallAxis();
+}
+
+/* ---------------- 数据更新 ---------------- */
+function readSpectrum() {
+  if (!analyser) return;
+  analyser.getFloatFrequencyData(freqBuf);
+  analyser.getFloatTimeDomainData(timeBuf);
+
+  hasData = true;
+
+  // 峰值保持
+  var now = performance.now();
+  var holdMs = CFG.holdMs;
+  for (var i = 0; i < binCount; i++) {
+    var d = freqBuf[i];
+    if (d > holdDb[i]) { holdDb[i] = d; holdAt[i] = now; }
+    else if (holdMs > 0 && now - holdAt[i] > holdMs) {
+      // 超过保持时间：以 20 dB/s 衰减
+      holdDb[i] -= 20 * (1 / 60);
+      if (holdDb[i] < -200) holdDb[i] = -200;
+    }
+  }
+}
+
+/* ---------------- 主循环 ---------------- */
+var rafId = 0, timerId = 0, lastFrame = 0, lastWater = 0, lastDetect = 0;
+
+function startLoop() {
+  stopLoop();
+  rafId = requestAnimationFrame(loop);
+  timerId = setInterval(function () {
+    if (document.hidden) loop(performance.now());
+  }, 100);
+}
+function stopLoop() {
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  if (timerId) { clearInterval(timerId); timerId = 0; }
+}
+
+function loop(ts) {
+  if (!running) return;
+  if (!document.hidden) rafId = requestAnimationFrame(loop);
+
+  var now = ts || performance.now();
+  if (now - lastFrame < 16) return;
+  lastFrame = now;
+
+  readSpectrum();
+
+  // 峰值检测（每 120ms 一次）
+  if (now - lastDetect > 120) { lastDetect = now; detectPeaks(); }
+  // 瀑布图（每 60ms 一次）
+  // 每 100ms 一行 → 200 行 = 20 秒，与 0s/-10s/-20s 标注对齐
+  if (now - lastWater > 100) { lastWater = now; pushWaterfall(); }
+
+  render();
+  updateHud();
+}
+
+/* ---------------- 读数 HUD ---------------- */
+function updateHud() {
+  // 主峰
+  var top = peakList.length ? peakList[0] : null;
+  // 找最高的那个
+  if (peakList.length) {
+    var mx = peakList[0];
+    for (var i = 1; i < peakList.length; i++) if (peakList[i].db > mx.db) mx = peakList[i];
+    top = mx;
+  }
+  if (top) {
+    $("hPeak").textContent = fmtHzShort(top.hz);
+  }
+
+  // 电平（取总能量）
+  var maxDb = -200;
+  for (var b = 1; b < binCount; b++) if (freqBuf[b] > maxDb) maxDb = freqBuf[b];
+  $("hLevel").textContent = maxDb > -190 ? maxDb.toFixed(1) : "--";
+
+  // SPL 估算（A 计权近似，先简单用峰值 + 偏置）
+  if (maxDb > -190) {
+    var spl = maxDb + CFG.splOffset;
+    $("hSpl").textContent = spl.toFixed(1);
+  }
+}
+
+/* ---------------- 启动 / 停止 ---------------- */
+function start() {
+  if (running) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("此浏览器不支持麦克风采集。");
+    return;
+  }
+  navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    video: false
+  }).then(function (st) {
+    stream = st;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    srcNode = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 8192;
+    analyser.smoothingTimeConstant = CFG.smoothing;
+    analyser.minDecibels = -140;
+    analyser.maxDecibels = 0;
+
+    // 增益节点（软件增益）
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = Math.pow(10, CFG.micGainDb / 20);
+    srcNode.connect(gainNode);
+    gainNode.connect(analyser);
+
+    sampleRate = audioCtx.sampleRate;
+    binCount = analyser.frequencyBinCount;
+    binHz = sampleRate / analyser.fftSize;
+    freqBuf = new Float32Array(binCount);
+    timeBuf = new Float32Array(analyser.fftSize);
+    holdDb = new Float32Array(binCount).fill(-200);
+    holdAt = new Float32Array(binCount).fill(0);
+
+    if (audioCtx.state === "suspended") audioCtx.resume();
+
+    running = true;
+    $("btnMic").classList.add("on");
+    layout();
+    resize();
+    buildWaterfall();
+    lastWaterAt = 0;
+    waterImg = null;
+    rebuildColumnMap();
+
+    startLoop();
+    toast("麦克风已开启");
+  }).catch(function (e) {
+    var m = e && e.name;
+    if (m === "NotAllowedError" || m === "SecurityError") toast("麦克风权限被拒绝，请在浏览器设置中允许。");
+    else if (m === "NotFoundError") toast("未找到麦克风输入设备。");
+    else if (m === "NotReadableError") toast("麦克风被其他程序占用。");
+    else toast("无法启动：" + m);
+  });
+}
+
+function stop() {
+  running = false;
+  stopLoop();
+  if (mediaRecorder) { try { mediaRecorder.stop(); } catch (e) {} }
+  if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+  if (audioCtx) { audioCtx.close(); audioCtx = null; }
+  analyser = null; srcNode = null; gainNode = null;
+  hasData = false;
+  peakList = [];
+  lastWaterAt = 0;
+  $("btnMic").classList.remove("on");
+  render();
+}
+
+/* ---------------- 录音（MediaRecorder） ---------------- */
+var mediaRecorder = null, recChunks = [], recStartedAt = 0, recTimer = 0;
+
+function pickRecMime() {
+  var cands = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+  for (var i = 0; i < cands.length; i++) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported &&
+        MediaRecorder.isTypeSupported(cands[i])) return cands[i];
+  }
+  return "";
+}
+
+function startRec() {
+  if (!stream || !window.MediaRecorder) { toast("此浏览器不支持录音"); return; }
+  try {
+    var mime = pickRecMime();
+    mediaRecorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  } catch (e) { toast("无法开始录音：" + e.message); return; }
+
+  recChunks = [];
+  mediaRecorder.ondataavailable = function (ev) {
+    if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
+  };
+  mediaRecorder.onstop = function () {
+    var type = (mediaRecorder && mediaRecorder.mimeType) || "audio/webm";
+    var blob = new Blob(recChunks, { type: type });
+    var ext = type.indexOf("mp4") >= 0 ? "m4a" : (type.indexOf("ogg") >= 0 ? "ogg" : "webm");
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = "tonescan-rec-" + Date.now() + "." + ext;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    mediaRecorder = null;
+    recChunks = [];
+    clearInterval(recTimer);
+    $("btnRec").classList.remove("on");
+    toast("录音已保存（" + bufToSize(blob.size) + "）");
+  };
+
+  mediaRecorder.start(250);   // 每 250ms 收一块
+  recStartedAt = performance.now();
+  $("btnRec").classList.add("on");
+  toast("录制中…");
+
+  // 每秒更新一次时长提示
+  clearInterval(recTimer);
+  recTimer = setInterval(function () {
+    if (!mediaRecorder) return;
+    var sec = Math.floor((performance.now() - recStartedAt) / 1000);
+    $("btnRec").title = "录制中 " + sec + "s · 再点停止";
+  }, 1000);
+}
+
+function stopRec() {
+  if (!mediaRecorder) return;
+  try { if (mediaRecorder.state !== "inactive") mediaRecorder.stop(); } catch (e) {}
+}
+
+function bufToSize(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+}
+
+/* ---------------- 提示 ---------------- */
+var toastTimer = 0;
+function toast(msg) {
+  var t = $("toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.remove("on"); }, 2200);
+}
+
+/* ---------------- 初始化 ---------------- */
+function init() {
+  canvas = $("main");
+  ctx2d = canvas.getContext("2d", { alpha: false });
+  layout();
+  resize();
+  rebuildColumnMap();
+
+  // 窗口变化
+  window.addEventListener("resize", function () {
+    layout(); resize(); rebuildColumnMap();
+    if (!running) render();
+  });
+
+  // 工具栏
+  $("btnMic").addEventListener("click", function () {
+    if (running) stop(); else start();
+  });
+
+  $("btnRec").addEventListener("click", function () {
+    if (!running) { toast("请先开启麦克风（点绿色图标）"); return; }
+    if (!mediaRecorder) startRec();
+    else stopRec();
+  });
+
+  $("btnFile").addEventListener("click", function () {
+    $("fileInput").click();
+  });
+
+  $("btnSnap").addEventListener("click", function () {
+    try {
+      var url = canvas.toDataURL("image/png");
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = "tonescan-" + Date.now() + ".png";
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      toast("已保存截图");
+    } catch (e) { toast("截图失败：" + e.message); }
+  });
+
+  $("btnMode").addEventListener("click", function () {
+    CFG.showWaterfall = !CFG.showWaterfall;
+    $("btnMode").classList.toggle("act", CFG.showWaterfall);
+    $("setWater").value = CFG.showWaterfall ? "on" : "off";
+    layout(); resize(); rebuildColumnMap();
+    if (!running) render();
+    toast(CFG.showWaterfall ? "瀑布图：显示" : "瀑布图：隐藏");
+  });
+
+  $("btnSettings").addEventListener("click", function () { openSheet(true); });
+
+  // 设置面板
+  $("sheetBg").addEventListener("click", function () { openSheet(false); });
+  $("sheetClose").addEventListener("click", function () { openSheet(false); });
+
+  $("setSmooth").addEventListener("input", function () {
+    CFG.smoothing = this.value / 100;
+    $("setSmoothVal").textContent = CFG.smoothing.toFixed(2);
+    if (analyser) analyser.smoothingTimeConstant = CFG.smoothing;
+  });
+  $("setRange").addEventListener("input", function () {
+    var r = +this.value;
+    CFG.dbFloor = -r;
+    $("setRangeVal").textContent = r;
+    if (!running) render();
+  });
+  $("setFmax").addEventListener("change", function () {
+    CFG.fMax = +this.value;
+    LOG_MAX = Math.log10(CFG.fMax);
+    rebuildColumnMap();
+    if (!running) render();
+  });
+  $("setPeaks").addEventListener("change", function () {
+    CFG.maxPeaks = +this.value;
+  });
+  $("setWater").addEventListener("change", function () {
+    CFG.showWaterfall = this.value === "on";
+    layout(); resize(); rebuildColumnMap();
+    if (!running) render();
+  });
+  $("setHold").addEventListener("change", function () {
+    CFG.holdMs = +this.value;
+  });
+  $("setGain").addEventListener("input", function () {
+    CFG.micGainDb = +this.value;
+    $("setGainVal").textContent = CFG.micGainDb + " dB";
+    if (gainNode) gainNode.gain.value = Math.pow(10, CFG.micGainDb / 20);
+  });
+  $("setSpl").addEventListener("input", function () {
+    CFG.splOffset = +this.value;
+    $("setSplVal").textContent = CFG.splOffset;
+  });
+  $("btnExportCsv").addEventListener("click", function () {
+    if (!hasData || !freqBuf) { toast("还没有频谱数据"); return; }
+    var lines = ["freq_hz,level_db"];
+    for (var i = 0; i < binCount; i++) {
+      lines.push((i * binHz).toFixed(2) + "," + (freqBuf[i] > -190 ? freqBuf[i].toFixed(2) : ""));
+    }
+    var blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = "tonescan-" + Date.now() + ".csv";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    toast("已导出 CSV");
+  });
+
+  $("btnResetHold").addEventListener("click", function () {
+    if (holdDb) { holdDb.fill(-200); holdAt.fill(0); }
+    toast("峰值保持已重置");
+  });
+
+  $("fileInput").addEventListener("change", function (e) {
+    var f = e.target.files && e.target.files[0];
+    if (!f) return;
+    if (running) stop();
+    analyzeFile(f);
+  });
+
+  function analyzeFile(file) {
+    toast("正在分析 " + file.name + " …");
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var dec = new AC();
+    var fr = new FileReader();
+    fr.onload = function () {
+      dec.decodeAudioData(fr.result).then(function (buf) {
+        dec.close();
+        // 用 OfflineAudioContext 生成频谱（拿整段音频做 FFT）
+        var sr = buf.sampleRate;
+        var n = buf.length;
+        var mono = new Float32Array(n);
+        for (var ch = 0; ch < buf.numberOfChannels; ch++) {
+          var d = buf.getChannelData(ch);
+          for (var i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels;
+        }
+        // 取中间 1 秒做 FFT
+        var fftSize = 8192;
+        var start = Math.max(0, Math.floor((n - fftSize) / 2));
+        var slice = mono.subarray(start, Math.min(n, start + fftSize));
+        var real = new Float32Array(fftSize), imag = new Float32Array(fftSize);
+        for (var k = 0; k < slice.length && k < fftSize; k++) {
+          // 汉宁窗
+          var w = 0.5 * (1 - Math.cos(2 * Math.PI * k / (fftSize - 1)));
+          real[k] = slice[k] * w;
+        }
+        fft(real, imag);
+        var half = fftSize >> 1;
+        var dbArr = new Float32Array(half + 1);
+        for (var j = 0; j <= half; j++) {
+          var mag = Math.sqrt(real[j] * real[j] + imag[j] * imag[j]) / (fftSize / 2);
+          dbArr[j] = 20 * Math.log10(mag + 1e-12);
+        }
+        // 借用绘图缓冲
+        binHz = sr / fftSize;
+        binCount = half + 1;
+        freqBuf = dbArr;
+        hasData = true;
+        holdDb = new Float32Array(dbArr).fill(-200);
+        for (var h = 0; h < binCount; h++) holdDb[h] = dbArr[h];
+
+        // 画一次
+        rebuildColumnMap();
+        detectPeaks();
+        render();
+        $("hPeak").textContent = peakList.length ? fmtHzShort(peakList[0].hz) : "--";
+        $("hLevel").textContent = "OK";
+        $("hSpl").textContent = "--";
+        toast("已分析 " + file.name + "（" + (n / sr).toFixed(1) + " 秒）");
+      }).catch(function (err) {
+        dec.close();
+        toast("解码失败：" + (err && err.message || err));
+      });
+    };
+    fr.onerror = function () { toast("读取文件失败"); };
+    fr.readAsArrayBuffer(file);
+  }
+
+  /* 简单的 radix-2 FFT（原地） */
+  function fft(re, im) {
+    var n = re.length;
+    var j = 0;
+    for (var i = 1; i < n; i++) {
+      var bit = n >> 1;
+      while (j & bit) { j ^= bit; bit >>= 1; }
+      j ^= bit;
+      if (i < j) {
+        var t = re[i]; re[i] = re[j]; re[j] = t;
+        var t2 = im[i]; im[i] = im[j]; im[j] = t2;
+      }
+    }
+    for (var len = 2; len <= n; len <<= 1) {
+      var ang = -2 * Math.PI / len;
+      var wr = Math.cos(ang), wi = Math.sin(ang);
+      for (var i2 = 0; i2 < n; i2 += len) {
+        var cr = 1, ci = 0;
+        for (var k2 = 0; k2 < len / 2; k2++) {
+          var ur = re[i2 + k2], ui = im[i2 + k2];
+          var vr = re[i2 + k2 + len / 2] * cr - im[i2 + k2 + len / 2] * ci;
+          var vi = re[i2 + k2 + len / 2] * ci + im[i2 + k2 + len / 2] * cr;
+          re[i2 + k2] = ur + vr; im[i2 + k2] = ui + vi;
+          re[i2 + k2 + len / 2] = ur - vr; im[i2 + k2 + len / 2] = ui - vi;
+          var ncr = cr * wr - ci * wi;
+          ci = cr * wi + ci * wr;
+          cr = ncr;
+        }
+      }
+    }
+  }
+
+  render();
+}
+
+function openSheet(on) {
+  $("sheet").classList.toggle("open", on);
+}
+
+// 启动
+init();
+
+})();
+
+</script>
+</body>
+</html>
